@@ -16,6 +16,7 @@ A [JupyterLab](https://jupyterlab.readthedocs.io/) data-science environment for 
 | **CyVerse data** | GoCommands (`gocmd`), iRODS config, `s3fs`/OSN mounts (`osn-mount.sh`), AWS CLI |
 | **Dev** | GitHub CLI (`gh`), Git Credential Manager, Go 1.25, Node.js 22 |
 | **Science** | Python 3.13 + R + Julia datascience stack (NumPy/SciPy/pandas, tidyverse, …), MiniConda/Mamba |
+| **Usage metrics** | `mesa-metrics.sh` beacon: one `MESA_METRICS v1 {...}` line every 10 s on the container log (CPU, memory, network, disk, GPU), drawn by the [MESA Portal](https://mesa.cyverse.org) under Analyses → Monitor → Usage |
 
 Base image: `quay.io/jupyter/datascience-notebook:latest` (Ubuntu 24.04, user `jovyan`). JupyterLab on port **8888**; working dir `/home/jovyan/data-store`.
 
@@ -28,6 +29,8 @@ docker run --rm -p 8888:8888 -e IPLANT_USER=$USER harbor.cyverse.org/vice/mesa-j
 Then open <http://localhost:8888/lab> (no token — VICE's ingress handles auth) and RStudio at <http://localhost:8888/rstudio/>. `IPLANT_USER` is injected by VICE; locally, pass your CyVerse username so `entry.sh` can write the iRODS config.
 
 On VICE, the app runs in the Discovery Environment with your Data Store mounted under `~/data-store`.
+
+`entry.sh` also starts the metrics beacon (`/usr/local/bin/mesa-metrics.sh`) in the background, before it sources `~/.env*` files and starts JupyterLab. The beacon runs as `jovyan`, listens on no port and only reads cgroup files, `/proc/net/dev` and, when present, `nvidia-smi`. It is installed once in `:latest`; `:gpu`, `:sandbox` and `:gpu-sandbox` inherit it. To turn it off, set `MESA_METRICS_DISABLE=1` on the DE app (locally, `docker run -e`). [`latest/mesa-metrics.sh`](latest/mesa-metrics.sh) is a byte-for-byte copy of `deploy/vice/mesa-metrics.sh` in idss-mesa/mesa-portal (SHA-256 `35161bc4310bcdfd8b13ffad51194c71b1e5a487c61368aa4418283b589533b5`): change it there, not here.
 
 ## DE tool settings
 
@@ -177,7 +180,7 @@ make push-gpu                          # harbor.cyverse.org/vice/mesa-jupyterlab
 ```
 
 - **Needs:** Docker with buildx, ~40 GB free disk and network access; `make test-gpu` also needs an NVIDIA GPU + [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/).
-- **Test coverage:** `gpu/test-gpu.sh` checks the static image (host `libcuda`, no baked driver), a VICE-like start as uid 1000, `mesa-gpu-check --ollama`, CUDA code in the default `python3` kernel run through the live Jupyter server, NVDashboard, a start without a GPU, the apt pin (skipped, not failed, when `apt-get update` fetches no package lists), the forward-compat env in `docker exec bash -i` shells, and `nvitop` on the user's `PATH`.
+- **Test coverage:** `gpu/test-gpu.sh` checks the static image (host `libcuda`, no baked driver), a VICE-like start as uid 1000, the metrics beacon's `MESA_METRICS` lines on the container log (with the GPU in them, and `"gpus":[]` in the start without a GPU), `mesa-gpu-check --ollama`, CUDA code in the default `python3` kernel run through the live Jupyter server, NVDashboard, a start without a GPU, the apt pin (skipped, not failed, when `apt-get update` fetches no package lists), the forward-compat env in `docker exec bash -i` shells, and `nvitop` on the user's `PATH`.
 - **Local CPU build:** `make build build-gpu` layers onto a fresh local CPU build instead of the published one.
 - **CI alternative, no GPU test:** Actions → **harbor-gpu** → *Run workflow* ([`harbor-gpu.yml`](.github/workflows/harbor-gpu.yml), manual only). It builds on the digest of `:<base_tag>` and pushes `:<tag>` (defaults `latest` → `gpu`).
 
@@ -236,7 +239,9 @@ its scan is skipped with a warning) ([`security.yml`](.github/workflows/security
 ```
 latest/
   Dockerfile                    image definition (datascience-notebook + MESA agentic stack)
-  entry.sh                      container entrypoint (iRODS config, dotfile import, S3 mounts, launches JupyterLab)
+  entry.sh                      container entrypoint (iRODS config, metrics beacon, dotfile import, S3 mounts, launches JupyterLab)
+  mesa-metrics.sh               metrics beacon (/usr/local/bin): MESA_METRICS lines on the container log for the
+                                MESA Portal's Usage tab; verbatim copy from idss-mesa/mesa-portal, do not edit
   jupyter_notebook_config.json  tokenless Jupyter server config (VICE ingress handles auth)
   rserver.conf                  RStudio Server config for jupyter-rsession-proxy
   01-custom                     MESA ANSI splash screen (/etc/motd)

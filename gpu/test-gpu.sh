@@ -8,12 +8,14 @@
 # access (T3 pulls qwen3:0.6b, ~0.5 GB). Exits non-zero if any test fails.
 #   T1 static      nvidia-smi, host-injected libcuda, no baked driver, agent configs
 #   T2 start       VICE-like start (uid 1000, default entrypoint): JupyterLab answers,
-#                  clean server log, extensions OK
+#                  clean server log, extensions OK; the metrics beacon prints
+#                  MESA_METRICS lines with a non-empty "gpus" array on the container log
 #   T3 gpu-check   mesa-gpu-check --ollama (CUDA, compat, torch, Ollama 100% GPU)
 #   T4 app         code run in the default python3 kernel THROUGH the running server
 #                  (torch CUDA matmul + CuPy); NVDashboard extension, REST + websocket
 #   T5 no-GPU      starts without --gpus; JupyterLab answers; mesa-gpu-check reports
-#                  the missing GPU (non-zero) without crashing
+#                  the missing GPU (non-zero) without crashing; the beacon prints
+#                  "gpus":[]
 #   T6 apt pin     /etc/apt/preferences.d/mesa-no-nvidia-driver (644); after apt-get
 #                  update (throwaway root container) driver packages have no
 #                  candidate while the CUDA toolkit still does (SKIP, not FAIL,
@@ -46,6 +48,19 @@ wait_http() {
         [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" = true ] || return 1
         code=$(curl -s -o /dev/null -m 3 -w '%{http_code}' "http://127.0.0.1:$port/api/status" || true)
         [ "$code" = 200 ] && return 0
+        sleep 2
+    done
+    return 1
+}
+
+# wait_beacon CONTAINER ERE -> 0 when the newest MESA_METRICS line on the container
+# log (mesa-metrics.sh, started by entry.sh) matches ERE within 30 s; the newest
+# line, empty if there is none, is left in $beacon
+wait_beacon() {
+    local c=$1 want=$2
+    for _ in $(seq 1 15); do
+        beacon=$(docker logs "$c" 2>&1 | grep '^MESA_METRICS v1 {' | tail -1)
+        printf '%s\n' "$beacon" | grep -qE "$want" && return 0
         sleep 2
     done
     return 1
@@ -99,8 +114,19 @@ if wait_http "$name-gpu" "$port"; then
     fi
 else
     docker logs "$name-gpu" > "$logdir/t2-server.log" 2>&1
-    record "T2 start (VICE-like)" FAIL "JupyterLab did not answer on 8888 within 300 s: $(tail -3 "$logdir/t2-server.log" | tr '\n' ' ')"
+    record "T2 start (VICE-like)" FAIL "JupyterLab did not answer on 8888 within 300 s: $(grep -v '^MESA_METRICS ' "$logdir/t2-server.log" | tail -3 | tr '\n' ' ')"
 fi
+# The metrics beacon (mesa-metrics.sh, started by entry.sh) prints the MESA_METRICS
+# lines the MESA Portal's Usage tab reads from the container log; with a GPU its
+# "gpus" array must not be empty.
+if wait_beacon "$name-gpu" '"gpus":\[\{'; then
+    record "T2 metrics beacon" PASS "MESA_METRICS v1 line on the container log; gpus: $(printf '%s\n' "$beacon" | sed -n 's/.*"gpus":\(\[.*\]\)}$/\1/p')"
+elif [ -n "$beacon" ]; then
+    record "T2 metrics beacon" FAIL "MESA_METRICS line reports no GPU (want a non-empty \"gpus\" array): $beacon"
+else
+    record "T2 metrics beacon" FAIL "no '^MESA_METRICS v1 {' line in docker logs within 30 s (mesa-metrics.sh missing or not started by entry.sh?)"
+fi
+docker logs "$name-gpu" 2>&1 | grep '^MESA_METRICS ' > "$logdir/t2-beacon.log"
 
 # ---- T3: mesa-gpu-check --ollama ------------------------------------------------
 out=$(docker exec -u 1000 "$name-gpu" mesa-gpu-check --ollama 2>&1); rc=$?
@@ -251,8 +277,17 @@ if wait_http "$name-nogpu" "$port"; then
     fi
 else
     docker logs "$name-nogpu" > "$logdir/t5-server.log" 2>&1
-    record "T5 no-GPU start" FAIL "JupyterLab did not answer without a GPU: $(tail -3 "$logdir/t5-server.log" | tr '\n' ' ')"
+    record "T5 no-GPU start" FAIL "JupyterLab did not answer without a GPU: $(grep -v '^MESA_METRICS ' "$logdir/t5-server.log" | tail -3 | tr '\n' ' ')"
 fi
+# Without a GPU the beacon still runs and reports an empty "gpus" array.
+if wait_beacon "$name-nogpu" '"gpus":\[\]\}$'; then
+    record "T5 no-GPU beacon" PASS "MESA_METRICS v1 line on the container log; \"gpus\":[]"
+elif [ -n "$beacon" ]; then
+    record "T5 no-GPU beacon" FAIL "MESA_METRICS line without --gpus does not end in \"gpus\":[]: $beacon"
+else
+    record "T5 no-GPU beacon" FAIL "no '^MESA_METRICS v1 {' line in docker logs within 30 s (mesa-metrics.sh missing or not started by entry.sh?)"
+fi
+docker logs "$name-nogpu" 2>&1 | grep '^MESA_METRICS ' > "$logdir/t5-beacon.log"
 
 # ---- T6: apt pin against NVIDIA driver packages ------------------------------------
 # apt-get update exits 0 on noble even when every fetch fails, so "no network"
