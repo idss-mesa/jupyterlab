@@ -85,6 +85,18 @@ For private-collection access under OpenCode, Codex, and Antigravity, rely on
 your `~/.irods` credentials directly (no OAuth) and act as you. Restart an agent
 after logging in so its MCP servers pick up the credentials.
 
+## Switch on the NEON tool server
+
+The image starts with four MCP servers. To give OpenCode a fifth, for NEON data products, availability and citations ([neon-mcp](https://github.com/idss-mesa/neon-mcp)):
+
+```bash
+neon-setup             # add "neon" to OpenCode's MCP servers
+neon-setup --off       # take it out again
+neon-setup --status    # installed? registered?
+```
+
+`neon-setup` installs nothing by itself. `neon-mcp` is not in the image yet, so until it is, run `neon-setup --install` once: it installs the package with pip and then registers it. The catalog tools need no NEON account or token.
+
 ## Connect AI Verde LLMs
 
 Each user authenticates with their **own** institutional identity — no API key is baked into the image. Inside a JupyterLab terminal:
@@ -247,7 +259,7 @@ latest/
   01-custom                     MESA ANSI splash screen (/etc/motd)
   mesa-prompt.sh                shell prompt (/etc/profile.d)
   osn-mount.sh                  s3fs mounts for OSN/S3 buckets
-  configs/                      agent-CLI configs + aiverde-setup / cyverse-login helpers
+  configs/                      agent-CLI configs + aiverde-setup / cyverse-login / neon-setup helpers
 gpu/                            NVIDIA GPU variant (:gpu), layered on :latest
   Dockerfile                    CUDA forward-compat, Ollama, PyTorch cu126 + ML libs, NVDashboard, Jupyter AI
   common/                       GPU scripts shared verbatim by the five idss-mesa GPU images
