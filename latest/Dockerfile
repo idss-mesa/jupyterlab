@@ -278,6 +278,7 @@ COPY --chmod=755 mesa-metrics.sh /usr/local/bin/mesa-metrics.sh
 COPY --chmod=755 osn-mount.sh /usr/local/bin/osn-mount.sh
 COPY --chmod=755 configs/aiverde-setup.sh /usr/local/bin/aiverde-setup
 COPY --chmod=755 configs/cyverse-login.sh /usr/local/bin/cyverse-login
+COPY --chmod=755 configs/neon-setup.sh /usr/local/bin/neon-setup
 # Replace the mesa-mcp symlink (from the venv install) with a shim that strips
 # empty MESA_MCP_* vars before launching the server. mesa-ducklake stays a symlink.
 # Remove the symlink FIRST: COPY writes THROUGH a symlink to its target, which
